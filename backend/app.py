@@ -6,6 +6,8 @@ from controllers.database import db
 from controllers.config import Config
 from controllers.user_datastore import user_datastore
 
+from controllers.authentication_apis import LoginAPI, LogoutAPI
+from controllers.authentication_apis import RegisterAPI
 
 
 
@@ -14,7 +16,7 @@ def createApp():
     app.config.from_object(Config)
     db.init_app(app)
     security = Security(app, user_datastore)
-    api = Api(app)
+    api = Api(app, prefix='/api')
 
     with app.app_context():
         db.create_all()
@@ -37,7 +39,10 @@ def createApp():
 
 
 app, api = createApp()
- 
+
+api.add_resource(LoginAPI, '/login')
+api.add_resource(LogoutAPI, '/logout')
+api.add_resource(RegisterAPI, '/register')
 
 
 
