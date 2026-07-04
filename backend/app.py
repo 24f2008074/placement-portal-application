@@ -6,9 +6,8 @@ from controllers.database import db
 from controllers.config import Config
 from controllers.user_datastore import user_datastore
 
-from controllers.authentication_apis import LoginAPI, LogoutAPI
-from controllers.authentication_apis import RegisterAPI
-
+from controllers.authentication_apis import LoginAPI, LogoutAPI, RegisterAPI
+from controllers.crud_apis import *
 
 
 def createApp():
@@ -16,7 +15,9 @@ def createApp():
     app.config.from_object(Config)
     db.init_app(app)
     security = Security(app, user_datastore)
-    api = Api(app, prefix='/api')
+    
+    # Prefix added here, so all resources below will automatically start with /api
+    api = Api(app, prefix='/api') 
 
     with app.app_context():
         db.create_all()
@@ -34,17 +35,38 @@ def createApp():
 
         db.session.commit()
 
-
     return app, api
 
 
 app, api = createApp()
 
+# --- Authentication APIs ---
 api.add_resource(LoginAPI, '/login')
 api.add_resource(LogoutAPI, '/logout')
 api.add_resource(RegisterAPI, '/register')
 
+# --- 1. Profile Management APIs ---
+api.add_resource(StudentProfileAPI, '/student/profile', '/student/<int:student_id>')
+api.add_resource(CompanyProfileAPI, '/company/profile', '/company/<int:company_id>')
 
+# --- 2. Placement Drive APIs ---
+api.add_resource(PlacementDriveListAPI, '/drives')
+api.add_resource(PlacementDriveAPI, '/drives/<int:drive_id>')
+api.add_resource(AdminDriveApprovalAPI, '/admin/drives/<int:drive_id>/status')
+
+# --- 3. Application & Tracking APIs ---
+api.add_resource(ApplicationListAPI, '/applications')
+api.add_resource(DriveApplicationsAPI, '/drives/<int:drive_id>/applications')
+api.add_resource(ApplicationStatusAPI, '/applications/<int:application_id>/status')
+
+# --- 4. Admin Management & Dashboard APIs ---
+api.add_resource(AdminCompanyApprovalAPI, '/admin/companies/<int:company_id>/status')
+api.add_resource(AdminStudentBlacklistAPI, '/admin/students/<int:student_id>/blacklist')
+api.add_resource(DashboardStatsAPI, '/admin/dashboard-stats')
+
+# --- 5. Advanced & Job Trigger APIs ---
+api.add_resource(InterviewScheduleAPI, '/applications/<int:application_id>/interviews')
+api.add_resource(TriggerCSVExportAPI, '/student/export-history')
 
 
 if __name__ == "__main__":
