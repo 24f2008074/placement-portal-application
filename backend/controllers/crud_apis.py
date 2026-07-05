@@ -4,8 +4,6 @@ from flask_security import utils, auth_token_required, roles_required, roles_acc
 
 from controllers.database import db
 from controllers.models import *
-
-
 class StudentProfileAPI(Resource):
     
     # Helper method to keep your dictionary mapping in exactly ONE place
@@ -26,34 +24,39 @@ class StudentProfileAPI(Resource):
             'created_at': profile.created_at.isoformat() if profile.created_at else None
         }
 
-    @roles_accepted('admin', 'student')
-    def get(self, student_id=None):
-        # Safer way to check roles provided by Flask-Security
-        is_admin = current_user.has_role('admin')
-
-        # CASE 1: Fetching ALL students (Requires Admin)
-        if not student_id:
-            if not is_admin:
-                return make_response(jsonify({'message': 'Unauthorized access to student lists'}), 403)
-            
-            profiles = StudentProfile.query.all()
-            # Use list comprehension to quickly serialize all profiles
-            result = [self.serialize_student(p) for p in profiles]
-            return make_response(jsonify(result), 200)
-
-        # CASE 2: Fetching ONE student (Admin, or the student themselves)
-        profile = StudentProfile.query.get(student_id)
-        
-        if not profile:
-            return make_response(jsonify({'message': 'Student profile not found'}), 404)
-
-        # If not an admin, ensure the student is only viewing their OWN profile
-        if not is_admin and current_user.student_profile.id != student_id:
-            return make_response(jsonify({'message': 'Unauthorized access to student profile'}), 403)
-
-        # If it passes the checks above, they are authorized
-        return make_response(jsonify(self.serialize_student(profile)), 200)
     
+# ADD 'company' to the accepted roles
+    @roles_accepted('admin', 'student', 'company')
+    def get(self, student_id=None):
+        is_admin = current_user.has_role('admin')
+        is_company = current_user.has_role('company') # NEW
+
+        if not student_id:
+            if current_user.has_role('student'):
+                profile = current_user.student_profile
+                if not profile:
+                    return make_response(jsonify({}), 200) # Return empty object if not created yet
+                return make_response(jsonify(self.serialize_student(profile)), 200)
+            
+            # If Admin is logged in without an ID, return ALL students
+            elif is_admin:
+                profiles = StudentProfile.query.all()
+                return make_response(jsonify([self.serialize_student(p) for p in profiles]), 200)
+            else:
+                return make_response(jsonify({'message': 'Unauthorized'}), 403)
+
+            # ... (keep existing logic for no ID) ...
+        else:
+            profile = StudentProfile.query.get(student_id)
+            if not profile:
+                return make_response(jsonify({'message': 'Student profile not found'}), 404)
+            # ALLOW company and admin to bypass the ownership check
+            if not is_admin and not is_company and current_user.student_profile.id != student_id:
+                return make_response(jsonify({'message': 'Unauthorized access'}), 403)
+            return make_response(jsonify(self.serialize_student(profile)), 200)
+
+
+
     @roles_accepted('admin', 'student')
     def put(self, student_id=None):
         is_admin = current_user.has_role('admin')
@@ -118,30 +121,34 @@ class CompanyProfileAPI(Resource):
     @roles_accepted('admin', 'company', 'student')
     def get(self, company_id=None):
         is_admin = current_user.has_role('admin')
+        
         if not company_id:
-            if not current_user.has_role('student'):
-                if not is_admin:
-                    return make_response(jsonify({'message': 'Unauthorized access to company lists'}))
+            # If Company is logged in, return THEIR profile
+            if current_user.has_role('company'):
+                profile = current_user.company_profile
+                if not profile:
+                    return make_response(jsonify({}), 200)
+                return make_response(jsonify(self.serialize_company(profile)), 200)
+            
+            # If Student is logged in, return APPROVED companies
+            elif current_user.has_role('student'):
+                profiles = CompanyProfile.query.filter_by(approval_status='approved').all()
+                return make_response(jsonify([self.serialize_company(p) for p in profiles]), 200)
+            
+            # If Admin is logged in, return ALL companies
+            elif is_admin:
                 profiles = CompanyProfile.query.all()
-                result = [self.serialize_company(p) for p in profiles]
-                return make_response(jsonify(result), 200)
-            profiles = CompanyProfile.query.filter_by(approval_status='approved').all()
-            result = [self.serialize_company(p) for p in profiles]
-            return make_response(jsonify(result), 200)
-        if not is_admin and not current_user.has_role('student') and current_user.company_profile.id != company_id:
-            return make_response(jsonify({'message': 'Unauthorized access to company profile'}), 403)
-        if is_admin:
+                return make_response(jsonify([self.serialize_company(p) for p in profiles]), 200)
+        else:
             profile = CompanyProfile.query.get(company_id)
-            return make_response(jsonify(self.serialize_company(profile)))
-        if current_user.has_role('student'):
-            profile = CompanyProfile.query.filter_by(id=company_id, approval_status='approved').first()
             if not profile:
-                return make_response(jsonify({'message': 'Company profile not found or not approved'}), 404)
+                return make_response(jsonify({'message': 'Company profile not found'}), 404)
+            if current_user.has_role('student') and profile.approval_status != 'approved':
+                return make_response(jsonify({'message': 'Company not approved'}), 404)
+            if not is_admin and current_user.has_role('company') and current_user.company_profile.id != company_id:
+                return make_response(jsonify({'message': 'Unauthorized'}), 403)
             return make_response(jsonify(self.serialize_company(profile)), 200)
-        if current_user.has_role('company') and current_user.company_profile.id == company_id:
-            profile = CompanyProfile.query.get(company_id)
-            return make_response(jsonify(self.serialize_company(profile)), 200)
-    
+            
     @roles_accepted('company', 'admin')
     def put(self, company_id=None):
         is_admin = current_user.has_role('admin')
@@ -183,9 +190,12 @@ from datetime import datetime
 
 class PlacementDriveListAPI(Resource):
     def serialize_drive(self, drive):
+        company = CompanyProfile.query.get(drive.company_id)
+        
         return {
             'id': drive.id,
             'company_id': drive.company_id,
+            'company_name': company.company_name if company else 'Unknown Company',
             'drive_name': drive.drive_name,
             'job_title': drive.job_title,
             'job_description': drive.job_description,
@@ -198,7 +208,7 @@ class PlacementDriveListAPI(Resource):
             'date_of_drive': drive.date_of_drive.isoformat() if drive.date_of_drive else None,
             'application_deadline': drive.application_deadline.isoformat() if drive.application_deadline else None,
             'status': drive.status,
-            'created_at': drive.created_at.isoformat() if drive.created_at else None
+            'applicant_count': len(drive.applications) # ADD THIS LINE
         }
 
     @roles_accepted('admin', 'company', 'student')
@@ -208,15 +218,22 @@ class PlacementDriveListAPI(Resource):
         is_company = current_user.has_role('company')
 
         if is_student:
+            # FIX: Prevent crash if student profile doesn't exist yet
+            if getattr(current_user, 'student_profile', None) is None:
+                return make_response(jsonify({'message': 'Please complete your profile setup first.'}), 403)
+                
             if current_user.student_profile.is_blacklisted:
                 return make_response(jsonify({'message': 'Access denied: Profile is blacklisted.'}), 403)
-            # Fetch upcoming/ongoing drives from APPROVED companies
+            
             drives = PlacementDrive.query.join(CompanyProfile).filter(
                 PlacementDrive.status.in_(['upcoming', 'ongoing']),
                 CompanyProfile.approval_status == 'approved'
             ).all()
         
         elif is_company:
+            # FIX: Check if company profile exists
+            if getattr(current_user, 'company_profile', None) is None:
+                return make_response(jsonify([]), 200)
             drives = PlacementDrive.query.filter_by(company_id=current_user.company_profile.id).all()
         
         elif is_admin:
@@ -255,16 +272,14 @@ class PlacementDriveListAPI(Resource):
 class PlacementDriveAPI(Resource):
     @roles_accepted('admin', 'company', 'student')
     def get(self, drive_id):
+        # ... (Your existing GET code remains exactly the same) ...
         drive = PlacementDrive.query.get(drive_id)
         if not drive:
             return make_response(jsonify({'message': 'Drive not found'}), 404)
-
         if current_user.has_role('company') and drive.company_id != current_user.company_profile.id:
             return make_response(jsonify({'message': 'Unauthorized to view this drive'}), 403)
-        
         if current_user.has_role('student') and (drive.status not in ['upcoming', 'ongoing'] or drive.company.approval_status != 'approved'):
              return make_response(jsonify({'message': 'Drive is unavailable'}), 403)
-
         return make_response(jsonify(PlacementDriveListAPI().serialize_drive(drive)), 200)
 
     @roles_accepted('company')
@@ -274,28 +289,39 @@ class PlacementDriveAPI(Resource):
             return make_response(jsonify({'message': 'Drive not found or unauthorized'}), 404)
 
         data = request.get_json()
-        updatable_fields = ['drive_name', 'job_title', 'job_description', 'status', 'job_location']
+        
+        # Safe fields that the company is allowed to update
+        updatable_fields = [
+            'drive_name', 'job_title', 'job_description', 'package_currency', 
+            'job_location', 'salary_package', 'eligibility_branch', 
+            'eligibility_cgpa', 'eligibility_passing_year'
+        ]
+        
         for field in updatable_fields:
             if field in data:
                 setattr(drive, field, data[field])
+                
+        if data.get('date_of_drive'):
+            drive.date_of_drive = datetime.fromisoformat(data['date_of_drive'])
+        if data.get('application_deadline'):
+            drive.application_deadline = datetime.fromisoformat(data['application_deadline'])
+
+        # THE CRITICAL LOGIC: Force status back to pending upon edit!
+        drive.status = 'pending'
 
         db.session.commit()
-        return make_response(jsonify({'message': 'Drive updated successfully'}), 200)
+        return make_response(jsonify({'message': 'Drive updated. It has been reset to Pending for Admin re-approval.'}), 200)
 
     @roles_accepted('admin', 'company')
     def delete(self, drive_id):
+        # ... (Your existing DELETE code remains exactly the same) ...
         drive = PlacementDrive.query.get(drive_id)
         if not drive:
             return make_response(jsonify({'message': 'Drive not found'}), 404)
-
         if current_user.has_role('company') and drive.company_id != current_user.company_profile.id:
             return make_response(jsonify({'message': 'Unauthorized'}), 403)
-
         if drive.applications:
-            return make_response(jsonify({
-                'message': 'Cannot delete a drive with existing applications. Please update status to cancelled instead.'
-            }), 400)
-
+            return make_response(jsonify({'message': 'Cannot delete a drive with applications.'}), 400)
         db.session.delete(drive)
         db.session.commit()
         return make_response(jsonify({'message': 'Drive deleted successfully'}), 200)
@@ -318,16 +344,83 @@ class AdminDriveApprovalAPI(Resource):
 
 
 # --- 3. APPLICATION & TRACKING APIs ---
-
 class ApplicationListAPI(Resource):
     def serialize_application(self, app):
+        company = CompanyProfile.query.get(app.placement_drive.company_id)
+        student = StudentProfile.query.get(app.student_id)
+        
+        # Grab the latest interview round if any exist
+        latest_interview = None
+        if app.interview_schedules:
+            # Sort by round number and grab the highest one
+            latest_interview = sorted(app.interview_schedules, key=lambda i: i.interview_round)[-1]
+        
         return {
             'id': app.id,
             'student_id': app.student_id,
+            'student_name': f"{student.first_name} {student.last_name}" if student else "Unknown",
+            'student_roll': student.roll_number if student else "Unknown",
             'drive_id': app.drive_id,
+            'job_title': app.placement_drive.job_title,
+            'company_id': company.id if company else None,
+            'company_name': company.company_name if company else 'Unknown Company',
             'status': app.status,
             'remark': app.remark,
-            'applied_on': app.applied_on.isoformat() if app.applied_on else None
+            'applied_on': app.applied_on.isoformat() if app.applied_on else None,
+            
+            # --- EXTRACT FROM INTERVIEWSCHEDULE TABLE ---
+            'interview_round': latest_interview.interview_round if latest_interview else None,
+            'interview_mode': latest_interview.interview_mode if latest_interview else None,
+            # Format the datetime object to just grab the date part for the frontend
+            'interview_date': latest_interview.interview_date.strftime('%Y-%m-%d') if latest_interview and latest_interview.interview_date else None,
+            'interview_time': latest_interview.interview_time.strftime('%H:%M') if latest_interview and latest_interview.interview_time else None,
+            'meeting_link_or_venue': latest_interview.meeting_link_or_venue if latest_interview else None
+        }
+
+    @roles_accepted('admin', 'student')
+    def get(self):
+        if current_user.has_role('student'):
+            applications = Application.query.filter_by(student_id=current_user.student_profile.id).all()
+        else:
+            applications = Application.query.all()
+            
+        return make_response(jsonify([self.serialize_application(a) for a in applications]), 200)
+
+    from sqlalchemy.exc import IntegrityError
+
+from sqlalchemy.exc import IntegrityError
+
+# --- 3. APPLICATION & TRACKING APIs ---
+
+class ApplicationListAPI(Resource):
+    def serialize_application(self, app):
+        company = CompanyProfile.query.get(app.placement_drive.company_id)
+        student = StudentProfile.query.get(app.student_id)
+        
+        # Grab the latest interview round if any exist
+        latest_interview = None
+        if app.interview_schedules:
+            latest_interview = sorted(app.interview_schedules, key=lambda i: i.interview_round)[-1]
+        
+        return {
+            'id': app.id,
+            'student_id': app.student_id,
+            'student_name': f"{student.first_name} {student.last_name}" if student else "Unknown",
+            'student_roll': student.roll_number if student else "Unknown",
+            'drive_id': app.drive_id,
+            'job_title': app.placement_drive.job_title,
+            'company_id': company.id if company else None,
+            'company_name': company.company_name if company else 'Unknown Company',
+            'status': app.status,
+            'remark': app.remark,
+            'applied_on': app.applied_on.isoformat() if app.applied_on else None,
+            
+            # --- EXTRACT FROM INTERVIEWSCHEDULE TABLE ---
+            'interview_round': latest_interview.interview_round if latest_interview else None,
+            'interview_mode': latest_interview.interview_mode if latest_interview else None,
+            'interview_date': latest_interview.interview_date.strftime('%Y-%m-%d') if latest_interview and latest_interview.interview_date else None,
+            'interview_time': latest_interview.interview_time.strftime('%H:%M') if latest_interview and latest_interview.interview_time else None,
+            'meeting_link_or_venue': latest_interview.meeting_link_or_venue if latest_interview else None
         }
 
     @roles_accepted('admin', 'student')
@@ -341,45 +434,41 @@ class ApplicationListAPI(Resource):
 
     @roles_accepted('student')
     def post(self):
-        student = current_user.student_profile
-        
-        # Constraint 1: Blacklist Check
-        if student.is_blacklisted:
-            return make_response(jsonify({'message': 'You are blacklisted and cannot apply to drives.'}), 403)
-
         data = request.get_json()
         drive_id = data.get('drive_id')
-        drive = PlacementDrive.query.get(drive_id)
-
-        if not drive or drive.status not in ['upcoming', 'ongoing']:
-            return make_response(jsonify({'message': 'Invalid or unavailable drive.'}), 404)
-
-        # Constraint 2: Duplicate Check
-        existing_app = Application.query.filter_by(student_id=student.id, drive_id=drive_id).first()
-        if existing_app:
-            return make_response(jsonify({'message': 'You have already applied to this drive.'}), 400)
-
-        # Constraint 3: Deadline
-        if drive.application_deadline and datetime.now() > drive.application_deadline:
-            return make_response(jsonify({'message': 'The application deadline has passed.'}), 400)
-
-        # Constraint 4: Eligibility Validation
-        if drive.eligibility_cgpa and (student.cgpa is None or student.cgpa < drive.eligibility_cgpa):
-            return make_response(jsonify({'message': 'You do not meet the minimum CGPA criteria.'}), 400)
         
-        if drive.eligibility_passing_year and student.passing_year != drive.eligibility_passing_year:
-            return make_response(jsonify({'message': 'You do not meet the graduation year criteria.'}), 400)
+        drive = PlacementDrive.query.get(drive_id)
+        
+        # FIX: Allow students to apply to BOTH upcoming and ongoing drives
+        if not drive or drive.status not in ['upcoming', 'ongoing']:
+            return make_response(jsonify({'message': 'Drive is not active or does not exist.'}), 400)
+
+        student_profile = current_user.student_profile
+        
+        # 1. ELIGIBILITY VALIDATION (With safe null checks)
+        if drive.eligibility_cgpa:
+            if student_profile.cgpa is None or student_profile.cgpa < drive.eligibility_cgpa:
+                return make_response(jsonify({'message': 'You do not meet the minimum CGPA requirement.'}), 403)
             
-        if drive.eligibility_branch and student.branch:
-            # Assumes branches are stored as a comma-separated string e.g., "Computer Science, IT"
-            if student.branch.lower() not in drive.eligibility_branch.lower():
-                return make_response(jsonify({'message': 'Your branch is not eligible for this drive.'}), 400)
+        if drive.eligibility_branch:
+            allowed_branches = [b.strip().lower() for b in drive.eligibility_branch.split(',')]
+            if not student_profile.branch or student_profile.branch.lower() not in allowed_branches:
+                return make_response(jsonify({'message': 'Your branch is not eligible for this drive.'}), 403)
 
-        new_app = Application(student_id=student.id, drive_id=drive.id)
-        db.session.add(new_app)
-        db.session.commit()
-        return make_response(jsonify({'message': 'Application submitted successfully.'}), 201)
-
+        # 2. CREATE APPLICATION
+        try:
+            new_app = Application(
+                student_id=student_profile.id,
+                drive_id=drive.id,
+                status='applied'
+            )
+            db.session.add(new_app)
+            db.session.commit()
+            return make_response(jsonify({'message': 'Applied successfully'}), 201)
+            
+        except IntegrityError:
+            db.session.rollback()
+            return make_response(jsonify({'message': 'You have already applied to this drive!'}), 409)
 class DriveApplicationsAPI(Resource):
     @roles_accepted('company')
     def get(self, drive_id):
@@ -504,10 +593,11 @@ class InterviewScheduleAPI(Resource):
         
         # Note: Proper datetime/time parsing required based on frontend payload formatting
         if data.get('interview_date'):
-            new_interview.interview_date = datetime.fromisoformat(data['interview_date'])
-        if data.get('interview_time'):
-            new_interview.interview_time = datetime.strptime(data['interview_time'], '%H:%M:%S').time()
+            new_interview.interview_date = datetime.strptime(data['interview_date'], '%Y-%m-%d').date()
 
+        if data.get('interview_time'):
+            # CHANGED: Using '%H:%M' instead of '%H:%M:%S'
+            new_interview.interview_time = datetime.strptime(data['interview_time'], '%H:%M').time()
         db.session.add(new_interview)
         db.session.commit()
         return make_response(jsonify({'message': 'Interview scheduled successfully', 'id': new_interview.id}), 201)
@@ -515,14 +605,79 @@ class InterviewScheduleAPI(Resource):
 class TriggerCSVExportAPI(Resource):
     @roles_accepted('student')
     def post(self):
-        # In a real scenario, this is where you call your Celery task.
-        # Example: export_student_history_task.delay(current_user.student_profile.id)
+        # Safely reverted to a placeholder until background jobs are needed again
+        return make_response(jsonify({'message': 'Export feature is temporarily disabled.'}), 200)
+    # 1. Add these two classes
+class CompanyInterviewsListAPI(Resource):
+    @roles_accepted('company')
+    def get(self):
+        company_id = current_user.company_profile.id
         
-        return make_response(jsonify({
-            'message': 'Export job has been triggered. You will receive an alert once it is completed.'
-        }), 202)
+        # Explicitly declare the joins to prevent SQLAlchemy confusion
+        interviews = InterviewSchedule.query.join(
+            Application, InterviewSchedule.application_id == Application.id
+        ).join(
+            PlacementDrive, Application.drive_id == PlacementDrive.id
+        ).filter(
+            PlacementDrive.company_id == company_id
+        ).order_by(
+            InterviewSchedule.interview_date.asc(), 
+            InterviewSchedule.interview_time.asc()
+        ).all()
 
+        result = []
+        for inv in interviews:
+            app = inv.application
+            
+            # SAFELY fetch the related student and drive using their IDs!
+            student = StudentProfile.query.get(app.student_id)
+            drive = PlacementDrive.query.get(app.drive_id)
+            
+            result.append({
+                'id': inv.id,
+                'application_id': inv.application_id,
+                'student_name': f"{student.first_name} {student.last_name}" if student else "Unknown",
+                'job_title': drive.job_title if drive else "Unknown",
+                'interview_round': inv.interview_round,
+                'interview_mode': inv.interview_mode,
+                'interview_date': inv.interview_date.strftime('%Y-%m-%d') if inv.interview_date else None,
+                'interview_time': inv.interview_time.strftime('%H:%M') if inv.interview_time else None,
+                'meeting_link_or_venue': inv.meeting_link_or_venue,
+                'status': inv.status
+            })
+            
+        return make_response(jsonify(result), 200)
 
+class InterviewDetailAPI(Resource):
+    @roles_accepted('company')
+    def put(self, interview_id):
+        inv = InterviewSchedule.query.get(interview_id)
+        if not inv:
+            return make_response(jsonify({'message': 'Interview not found'}), 404)
+            
+        # Security check: Does this company own this interview?
+        if inv.application.placement_drive.company_id != current_user.company_profile.id:
+            return make_response(jsonify({'message': 'Unauthorized'}), 403)
+
+        data = request.get_json()
+        
+        try:
+            if 'interview_date' in data and data['interview_date']:
+                inv.interview_date = datetime.strptime(data['interview_date'], '%Y-%m-%d')
+            if 'interview_time' in data and data['interview_time']:
+                inv.interview_time = datetime.strptime(data['interview_time'], '%H:%M').time()
+            if 'interview_mode' in data:
+                inv.interview_mode = data['interview_mode']
+            if 'meeting_link_or_venue' in data:
+                inv.meeting_link_or_venue = data['meeting_link_or_venue']
+            if 'status' in data:
+                inv.status = data['status']
+
+            db.session.commit()
+            return make_response(jsonify({'message': 'Interview updated successfully'}), 200)
+            
+        except ValueError as e:
+            return make_response(jsonify({'message': f'Time formatting error: {str(e)}'}), 400)
 
 
         

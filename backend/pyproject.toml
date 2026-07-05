@@ -9,4 +9,10 @@ dependencies = [
     "flask_sqlalchemy",
     "flask-security-too",
     "flask_restful",
+    "flask-cors>=6.0.5",
+    "flask-caching>=2.4.0",
+    "redis==3.5.3",
+    "celery==5.2.7",
+    "gevent>=26.5.0",
+    "kombu==5.2.4",
 ]

@@ -40,20 +40,22 @@ class LoginAPI(Resource):
         
         auth_token = user.get_auth_token()
         utils.login_user(user)
-
+        user_role = user.roles[0].name if user.roles else 'student'
+        
         response = {
             'message': 'Login Successful',
+            'token': auth_token,  # Moved to top level so frontend finds data.token
+            'role': user_role,    # Moved to top level so frontend finds data.role
+            
+            # You can keep user_details here if you want to use id/email later in the frontend!
             'user_details': {
                 'id': user.id,
-                'email': user.email,
-                'roles': [role.name for role in user.roles],
-                'auth_token': auth_token
+                'email': user.email
             }
-            
         }
 
         return make_response(jsonify(response), 200)
-    
+
 
 class LogoutAPI(Resource):
     @auth_token_required

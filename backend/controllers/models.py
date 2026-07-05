@@ -83,9 +83,8 @@ class PlacementDrive(db.Model):
     application_deadline = db.Column(db.DateTime, nullable = True)
     
     # NEW: Status field to handle "mark as complete" from wireframe
-    status = db.Column(db.Enum('upcoming', 'ongoing', 'completed', 'cancelled'), default='upcoming', nullable=False) 
+    status = db.Column(db.Enum('pending', 'upcoming', 'ongoing', 'completed', 'cancelled'), default='pending', nullable=False) 
     created_at = db.Column(db.DateTime, default = db.func.current_timestamp())
-
     applications = db.relationship('Application', backref='placement_drive', lazy=True, cascade="all, delete-orphan")
 
 class Application(db.Model):

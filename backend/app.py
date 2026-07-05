@@ -9,6 +9,7 @@ from controllers.user_datastore import user_datastore
 from controllers.authentication_apis import LoginAPI, LogoutAPI, RegisterAPI
 from controllers.crud_apis import *
 
+from flask_cors import CORS
 
 def createApp():
     app = Flask(__name__)
@@ -39,7 +40,6 @@ def createApp():
 
 
 app, api = createApp()
-
 # --- Authentication APIs ---
 api.add_resource(LoginAPI, '/login')
 api.add_resource(LogoutAPI, '/logout')
@@ -68,6 +68,10 @@ api.add_resource(DashboardStatsAPI, '/admin/dashboard-stats')
 api.add_resource(InterviewScheduleAPI, '/applications/<int:application_id>/interviews')
 api.add_resource(TriggerCSVExportAPI, '/student/export-history')
 
+# CHANGED: Removed the /api from the start of these two strings
+api.add_resource(CompanyInterviewsListAPI, '/company/interviews')
+api.add_resource(InterviewDetailAPI, '/interviews/<int:interview_id>')
 
+CORS(app)
 if __name__ == "__main__":
     app.run(debug = True)

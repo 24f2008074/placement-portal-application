@@ -1,0 +1,1 @@
+<template><div><h1>Welcome to Placement Portal</h1><p>Please login to continue.</p></div></template>
