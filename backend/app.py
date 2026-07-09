@@ -8,13 +8,14 @@ from controllers.user_datastore import user_datastore
 
 from controllers.authentication_apis import LoginAPI, LogoutAPI, RegisterAPI
 from controllers.crud_apis import *
-
+from celery_setup import make_celery
 from flask_cors import CORS
-
+from controllers.cache import cache
 def createApp():
     app = Flask(__name__)
     app.config.from_object(Config)
     db.init_app(app)
+    cache.init_app(app)
     security = Security(app, user_datastore)
     
     # Prefix added here, so all resources below will automatically start with /api
@@ -41,6 +42,12 @@ def createApp():
 
 app, api = createApp()
 # --- Authentication APIs ---
+
+
+CORS(app)
+
+celery = make_celery(app)
+
 api.add_resource(LoginAPI, '/login')
 api.add_resource(LogoutAPI, '/logout')
 api.add_resource(RegisterAPI, '/register')
@@ -72,6 +79,7 @@ api.add_resource(TriggerCSVExportAPI, '/student/export-history')
 api.add_resource(CompanyInterviewsListAPI, '/company/interviews')
 api.add_resource(InterviewDetailAPI, '/interviews/<int:interview_id>')
 
-CORS(app)
+api.add_resource(OfferLetterAPI, '/applications/<int:application_id>/offer')
+
 if __name__ == "__main__":
     app.run(debug = True)

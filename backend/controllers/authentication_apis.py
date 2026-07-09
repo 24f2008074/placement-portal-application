@@ -37,7 +37,13 @@ class LoginAPI(Resource):
                 'message': 'Invalid Password',
             }
             return make_response(jsonify(result), 401)
-        
+        if user.has_role('student') and user.student_profile and user.student_profile.is_blacklisted:
+            return make_response(jsonify({'message': 'Your account has been blacklisted by the administration. You cannot log in.'}), 403)
+            
+        # 2. Check if it's a company and they are blacklisted
+        if user.has_role('company') and user.company_profile and user.company_profile.approval_status == 'blacklisted':
+            return make_response(jsonify({'message': 'Your company account has been blacklisted. Contact the placement cell.'}), 403)
+        # ------------------------------------
         auth_token = user.get_auth_token()
         utils.login_user(user)
         user_role = user.roles[0].name if user.roles else 'student'

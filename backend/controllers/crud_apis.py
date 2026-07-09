@@ -4,6 +4,8 @@ from flask_security import utils, auth_token_required, roles_required, roles_acc
 
 from controllers.database import db
 from controllers.models import *
+
+from controllers.cache import cache
 class StudentProfileAPI(Resource):
     
     # Helper method to keep your dictionary mapping in exactly ONE place
@@ -212,6 +214,7 @@ class PlacementDriveListAPI(Resource):
         }
 
     @roles_accepted('admin', 'company', 'student')
+    @cache.cached(timeout=60)
     def get(self):
         is_admin = current_user.has_role('admin')
         is_student = current_user.has_role('student')
@@ -267,6 +270,7 @@ class PlacementDriveListAPI(Resource):
 
         db.session.add(new_drive)
         db.session.commit()
+        cache.clear()
         return make_response(jsonify({'message': 'Placement drive created successfully.', 'id': new_drive.id}), 201)
 
 class PlacementDriveAPI(Resource):
@@ -310,6 +314,7 @@ class PlacementDriveAPI(Resource):
         drive.status = 'pending'
 
         db.session.commit()
+        cache.clear()
         return make_response(jsonify({'message': 'Drive updated. It has been reset to Pending for Admin re-approval.'}), 200)
 
     @roles_accepted('admin', 'company')
@@ -324,6 +329,7 @@ class PlacementDriveAPI(Resource):
             return make_response(jsonify({'message': 'Cannot delete a drive with applications.'}), 400)
         db.session.delete(drive)
         db.session.commit()
+        cache.clear()
         return make_response(jsonify({'message': 'Drive deleted successfully'}), 200)
 
 class AdminDriveApprovalAPI(Resource):
@@ -338,6 +344,7 @@ class AdminDriveApprovalAPI(Resource):
         if 'status' in data and data['status'] in ['upcoming', 'ongoing', 'completed', 'cancelled']:
             drive.status = data['status']
             db.session.commit()
+            cache.clear()
             return make_response(jsonify({'message': f'Drive status updated to {drive.status}'}), 200)
         
         return make_response(jsonify({'message': 'Invalid status'}), 400)
@@ -397,10 +404,12 @@ class ApplicationListAPI(Resource):
         company = CompanyProfile.query.get(app.placement_drive.company_id)
         student = StudentProfile.query.get(app.student_id)
         
-        # Grab the latest interview round if any exist
         latest_interview = None
         if app.interview_schedules:
             latest_interview = sorted(app.interview_schedules, key=lambda i: i.interview_round)[-1]
+            
+        # NEW: Fetch the Offer Letter if it exists!
+        offer = app.offer_letter 
         
         return {
             'id': app.id,
@@ -415,12 +424,17 @@ class ApplicationListAPI(Resource):
             'remark': app.remark,
             'applied_on': app.applied_on.isoformat() if app.applied_on else None,
             
-            # --- EXTRACT FROM INTERVIEWSCHEDULE TABLE ---
             'interview_round': latest_interview.interview_round if latest_interview else None,
             'interview_mode': latest_interview.interview_mode if latest_interview else None,
             'interview_date': latest_interview.interview_date.strftime('%Y-%m-%d') if latest_interview and latest_interview.interview_date else None,
             'interview_time': latest_interview.interview_time.strftime('%H:%M') if latest_interview and latest_interview.interview_time else None,
-            'meeting_link_or_venue': latest_interview.meeting_link_or_venue if latest_interview else None
+            'meeting_link_or_venue': latest_interview.meeting_link_or_venue if latest_interview else None,
+            
+            # --- NEW: OFFER LETTER DATA ---
+            'has_offer': True if offer else False,
+            'offer_salary': offer.base_salary if offer else None,
+            'offer_joining_date': offer.joining_date.isoformat() if offer and offer.joining_date else None,
+            'offer_url': offer.offer_letter_url if offer else None
         }
 
     @roles_accepted('admin', 'student')
@@ -536,10 +550,22 @@ class DashboardStatsAPI(Resource):
         total_companies = CompanyProfile.query.filter_by(approval_status='approved').count()
         total_drives = PlacementDrive.query.count()
 
+        # NEW: Advanced Analytics for Charts
+        app_stats = {
+            'applied': Application.query.filter_by(status='applied').count(),
+            'shortlisted': Application.query.filter_by(status='shortlisted').count(),
+            'waiting': Application.query.filter_by(status='waiting').count(),
+            'selected': Application.query.filter_by(status='selected').count(),
+            'rejected': Application.query.filter_by(status='rejected').count(),
+        }
+        total_offers = OfferLetter.query.count()
+
         return make_response(jsonify({
             'total_students': total_students,
             'total_approved_companies': total_companies,
-            'total_drives': total_drives
+            'total_drives': total_drives,
+            'app_stats': app_stats,        # Sending the breakdown
+            'total_offers': total_offers   # Sending total offers
         }), 200)
 
 
@@ -605,9 +631,16 @@ class InterviewScheduleAPI(Resource):
 class TriggerCSVExportAPI(Resource):
     @roles_accepted('student')
     def post(self):
-        # Safely reverted to a placeholder until background jobs are needed again
-        return make_response(jsonify({'message': 'Export feature is temporarily disabled.'}), 200)
-    # 1. Add these two classes
+        # We import it INSIDE the function to completely prevent Circular Import crashes!
+        from tasks import export_student_history_csv
+        
+        # Trigger the Celery Task asynchronously using .delay()
+        export_student_history_csv.delay(
+            student_user_id=current_user.id, 
+            email_to_send_alert=current_user.email
+        )
+        
+        return make_response(jsonify({'message': 'Export job has been triggered! You will receive an email alert once it is complete.'}), 200)
 class CompanyInterviewsListAPI(Resource):
     @roles_accepted('company')
     def get(self):
@@ -681,3 +714,35 @@ class InterviewDetailAPI(Resource):
 
 
         
+class OfferLetterAPI(Resource):
+    @roles_accepted('company')
+    def post(self, application_id):
+        app = Application.query.get(application_id)
+        if not app or app.placement_drive.company_id != current_user.company_profile.id:
+            return make_response(jsonify({'message': 'Application not found or unauthorized'}), 404)
+
+        # Ensure the student is actually selected before giving an offer!
+        if app.status != 'selected':
+            return make_response(jsonify({'message': 'You can only generate an offer letter for selected students.'}), 400)
+
+        # Prevent duplicate offers
+        if app.offer_letter:
+            return make_response(jsonify({'message': 'An offer letter has already been generated for this student.'}), 400)
+
+        data = request.get_json()
+        
+        try:
+            new_offer = OfferLetter(
+                application_id=app.id,
+                base_salary=float(data.get('base_salary')),
+                joining_date=datetime.strptime(data['joining_date'], '%Y-%m-%d').date(),
+                
+                # Fulfilling the "Dummy Offer Generator" requirement from the doc
+                offer_letter_url=f"/dummy-pdfs/official_offer_{app.id}.pdf", 
+                student_acceptance_status='pending'
+            )
+            db.session.add(new_offer)
+            db.session.commit()
+            return make_response(jsonify({'message': 'Offer Letter generated successfully!'}), 201)
+        except Exception as e:
+            return make_response(jsonify({'message': f'Error generating offer: {str(e)}'}), 400)
