@@ -54,21 +54,18 @@
                 </div>
 
                 <div v-if="['shortlisted', 'waiting'].includes(app.status)">
-                  
-                  <button 
-                    v-if="!app.interview_date" 
-                    class="btn btn-outline-info btn-sm w-100 mt-1" 
-                    @click="openInterviewModal(app)">
+                  <button v-if="!app.interview_date" class="btn btn-outline-info btn-sm w-100 mt-1" @click="openInterviewModal(app)">
                     <i class="fas fa-calendar-plus me-1"></i> Schedule Interview
                   </button>
-
-                  <button 
-                    v-else 
-                    class="btn btn-outline-secondary btn-sm w-100 mt-1" 
-                    @click="$router.push('/company/interviews')">
+                  <button v-else class="btn btn-outline-secondary btn-sm w-100 mt-1" @click="$router.push('/company/interviews')">
                     <i class="fas fa-calendar-check me-1"></i> Manage Interview
                   </button>
-                  
+                </div>
+
+                <div v-if="app.status === 'selected'">
+                  <button class="btn btn-outline-success btn-sm w-100 mt-1" @click="openOfferModal(app)">
+                    <i class="fas fa-file-contract me-1"></i> Generate Offer
+                  </button>
                 </div>
               </td>
 
@@ -137,6 +134,39 @@
               </div>
               <button type="submit" class="btn btn-info w-100" :disabled="isScheduling">
                 {{ isScheduling ? 'Scheduling...' : 'Send Interview Invite' }}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div v-if="activeAppForOffer" class="modal-backdrop fade show"></div>
+    <div v-if="activeAppForOffer" class="modal fade show d-block" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content border-success">
+          <div class="modal-header bg-success text-white">
+            <h5 class="modal-title"><i class="fas fa-file-contract me-2"></i>Generate Offer Letter</h5>
+            <button type="button" class="btn-close btn-close-white" @click="closeOfferModal"></button>
+          </div>
+          <div class="modal-body">
+            <form @submit.prevent="submitOffer">
+              <p>Generate an official offer for <strong>{{ activeAppForOffer.student_name }}</strong>.</p>
+              
+              <div class="mb-3">
+                <label class="form-label">Base Salary Package</label>
+                <div class="input-group">
+                  <span class="input-group-text">₹</span>
+                  <input type="number" class="form-control" v-model="offerData.base_salary" required placeholder="e.g. 1200000">
+                </div>
+              </div>
+              
+              <div class="mb-4">
+                <label class="form-label">Expected Joining Date</label>
+                <input type="date" class="form-control" v-model="offerData.joining_date" required>
+              </div>
+              
+              <button type="submit" class="btn btn-success w-100" :disabled="isGenerating">
+                {{ isGenerating ? 'Generating...' : 'Issue Offer Letter' }}
               </button>
             </form>
           </div>
@@ -265,6 +295,48 @@ async function submitInterview() {
     alert("Error scheduling interview.");
   } finally {
     isScheduling.value = false;
+  }
+}
+
+
+// --- OFFER LETTER LOGIC ---
+const activeAppForOffer = ref(null);
+const isGenerating = ref(false);
+const offerData = ref({
+  base_salary: null,
+  joining_date: ''
+});
+
+function openOfferModal(app) {
+  activeAppForOffer.value = app;
+}
+
+function closeOfferModal() {
+  activeAppForOffer.value = null;
+  offerData.value = { base_salary: null, joining_date: '' };
+}
+
+async function submitOffer() {
+  isGenerating.value = true;
+  const token = sessionStorage.getItem('token');
+  try {
+    const response = await fetch(`http://localhost:5000/api/applications/${activeAppForOffer.value.id}/offer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authentication-Token": token },
+      body: JSON.stringify(offerData.value)
+    });
+    
+    const data = await response.json();
+    if (response.ok) {
+      alert("Offer Letter successfully generated and sent to the student!");
+      closeOfferModal();
+    } else {
+      alert(`Failed: ${data.message}`);
+    }
+  } catch (err) {
+    alert("Error generating offer letter.");
+  } finally {
+    isGenerating.value = false;
   }
 }
 

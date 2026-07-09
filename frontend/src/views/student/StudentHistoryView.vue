@@ -48,7 +48,16 @@
                   <a v-if="app.interview_mode === 'online'" :href="app.meeting_link_or_venue" target="_blank" class="text-decoration-none">Join Meeting</a>
                   <span v-else class="text-muted"><i class="fas fa-map-pin me-1"></i> {{ app.meeting_link_or_venue }}</span>
                 </div>
-                
+                <div v-if="app.has_offer" class="mt-3 p-3 border border-success rounded bg-light shadow-sm">
+                  <h6 class="text-success fw-bold mb-2"><i class="fas fa-trophy me-2"></i>Offer Received!</h6>
+                  <ul class="list-unstyled small mb-3">
+                    <li class="mb-1"><strong>Package:</strong> ₹{{ app.offer_salary.toLocaleString('en-IN') }}</li>
+                    <li><strong>Joining Date:</strong> {{ new Date(app.offer_joining_date).toLocaleDateString() }}</li>
+                  </ul>
+                  <a :href="app.offer_url" target="_blank" class="btn btn-sm btn-success w-100">
+                    <i class="fas fa-download me-1"></i> Download Offer Letter
+                  </a>
+                </div>
               </td>
               <td class="text-muted fst-italic">{{ app.remark || '-' }}</td>
             </tr>

@@ -34,10 +34,8 @@
               <td>
                 <div class="input-group input-group-sm" style="width: 200px;">
                   <select class="form-select" v-model="drive.newStatus">
-                    <option value="upcoming">Approve (Upcoming)</option>
-                    <option value="ongoing">Ongoing</option>
-                    <option value="completed">Completed</option>
-                    <option value="cancelled">Cancelled</option>
+                    <option value="upcoming" class="text-success fw-bold">Approve</option>
+                    <option value="cancelled" class="text-danger fw-bold">Reject</option>
                   </select>
                   <button class="btn btn-primary" @click="updateDriveStatus(drive)">Set</button>
                 </div>
@@ -92,10 +90,11 @@ onMounted(async () => {
 
 function getStatusBadgeClass(status) {
   const map = {
-    'upcoming': 'badge bg-info text-dark',
-    'ongoing': 'badge bg-success',
+    'pending': 'badge bg-warning text-dark',
+    'upcoming': 'badge bg-success', // Now represents "Approved"
+    'ongoing': 'badge bg-primary',
     'completed': 'badge bg-secondary',
-    'cancelled': 'badge bg-danger'
+    'cancelled': 'badge bg-danger' // Now represents "Rejected"
   };
   return map[status] || 'badge bg-secondary';
 }
